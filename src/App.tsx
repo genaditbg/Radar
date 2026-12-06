@@ -1,5 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  User,
+} from 'firebase/auth';
 import {
   collection,
   doc,
@@ -59,6 +66,9 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    void getRedirectResult(auth).catch((err) => {
+      console.error('Redirect auth error:', err);
+    });
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
@@ -206,6 +216,11 @@ export default function App() {
   }, [user, activeFamilyId, currentMember, coords, battery]);
 
   const handleSignIn = useCallback(async () => {
+    const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+    if (cap?.isNativePlatform?.()) {
+      await signInWithRedirect(auth, googleProvider);
+      return;
+    }
     await signInWithPopup(auth, googleProvider);
   }, []);
 
