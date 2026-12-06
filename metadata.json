@@ -1,0 +1,6 @@
+{
+  "name": "Семеен Радар",
+  "description": "Приложение за Android за проследяване на живото местоположение на семейството върху свободна карта.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

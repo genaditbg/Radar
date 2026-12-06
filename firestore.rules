@@ -1,0 +1,206 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Global Helpers
+    // ---------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidFamilyId(id) {
+      return id is string && id.size() >= 4 && id.size() <= 32 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isFamilyMember(familyId) {
+      return isVerifiedUser() && exists(/databases/$(database)/documents/families/$(familyId)/members/$(request.auth.uid));
+    }
+
+    function isFamilyOwner(familyId) {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/families/$(familyId)) &&
+        get(/databases/$(database)/documents/families/$(familyId)).data.ownerId == request.auth.uid;
+    }
+
+    // ---------------------------------------------------------
+    // Validation Blueprints
+    // ---------------------------------------------------------
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'activeFamilyId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'activeFamilyId', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.activeFamilyId is string && data.activeFamilyId.size() <= 32 && data.activeFamilyId.matches('^$|^[a-zA-Z0-9_\\-]+$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFamily(data, familyId) {
+      return data.keys().hasAll(['id', 'name', 'ownerId', 'inviteCode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'ownerId', 'inviteCode', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == familyId && isValidFamilyId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.inviteCode is string && data.inviteCode == familyId && isValidFamilyId(data.inviteCode)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFamilyMember(data, familyId, memberId) {
+      return data.keys().hasAll([
+          'uid', 'familyId', 'displayName', 'role', 'avatarColor',
+          'lat', 'lng', 'accuracy', 'speed', 'batteryLevel', 'isCharging',
+          'isSharing', 'lastSeenAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'familyId', 'displayName', 'role', 'avatarColor',
+          'lat', 'lng', 'accuracy', 'speed', 'batteryLevel', 'isCharging',
+          'isSharing', 'lastSeenAt', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == memberId && isValidId(data.uid)
+        && data.familyId is string && data.familyId == familyId && isValidFamilyId(data.familyId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 50
+        && data.role is string && (data.role == 'owner' || data.role == 'member')
+        && data.avatarColor is string && data.avatarColor.size() == 7 && data.avatarColor.matches('^#[0-9a-fA-F]{6}$')
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 100000
+        && data.speed is number && data.speed >= 0 && data.speed <= 500
+        && data.batteryLevel is number && data.batteryLevel >= -1 && data.batteryLevel <= 100
+        && data.isCharging is bool
+        && data.isSharing is bool
+        && data.lastSeenAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---------------------------------------------------------
+    // /users/{userId} (PII Isolated - Owner Only)
+    // ---------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'activeFamilyId', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------
+    // /families/{familyId}
+    // ---------------------------------------------------------
+    match /families/{familyId} {
+      allow get: if isValidFamilyId(familyId) && isVerifiedUser();
+      allow list: if false;
+
+      allow create: if isValidFamilyId(familyId)
+        && isVerifiedUser()
+        && isValidFamily(incoming(), familyId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidFamilyId(familyId)
+        && isFamilyOwner(familyId)
+        && isValidFamily(incoming(), familyId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().inviteCode == existing().inviteCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']);
+
+      allow delete: if false;
+
+      // ---------------------------------------------------------
+      // /families/{familyId}/members/{memberId}
+      // ---------------------------------------------------------
+      match /members/{memberId} {
+        allow get: if isValidFamilyId(familyId) && isValidId(memberId) && isFamilyMember(familyId);
+        allow list: if isFamilyMember(familyId) && resource.data.familyId == familyId;
+
+        allow create: if isValidFamilyId(familyId)
+          && isValidId(memberId)
+          && isVerifiedUser()
+          && memberId == request.auth.uid
+          && isValidFamilyMember(incoming(), familyId, memberId)
+          && incoming().uid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && incoming().lastSeenAt == request.time
+          && (
+            (
+              incoming().role == 'owner'
+              && existsAfter(/databases/$(database)/documents/families/$(familyId))
+              && getAfter(/databases/$(database)/documents/families/$(familyId)).data.ownerId == request.auth.uid
+            )
+            ||
+            (
+              incoming().role == 'member'
+              && exists(/databases/$(database)/documents/families/$(familyId))
+            )
+          );
+
+        allow update: if isValidFamilyId(familyId)
+          && isValidId(memberId)
+          && isFamilyMember(familyId)
+          && memberId == request.auth.uid
+          && isValidFamilyMember(incoming(), familyId, memberId)
+          && incoming().uid == existing().uid
+          && incoming().familyId == existing().familyId
+          && incoming().role == existing().role
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (incoming().lastSeenAt == existing().lastSeenAt || incoming().lastSeenAt == request.time)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'avatarColor',
+            'lat', 'lng', 'accuracy', 'speed',
+            'batteryLevel', 'isCharging', 'isSharing',
+            'lastSeenAt', 'updatedAt',
+            'roleLabel', 'isSosActive', 'sosMessage'
+          ]);
+
+        allow delete: if isValidFamilyId(familyId)
+          && isValidId(memberId)
+          && isFamilyMember(familyId)
+          && (memberId == request.auth.uid || isFamilyOwner(familyId));
+      }
+    }
+  }
+}
