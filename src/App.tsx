@@ -55,6 +55,7 @@ export default function App() {
 
   const [mobileTab, setMobileTab] = useState<ActiveTab>('map');
   const [desktopTab, setDesktopTab] = useState<'family' | 'settings'>('family');
+  const [authRedirectError, setAuthRedirectError] = useState<string | null>(null);
 
   const lastSyncedRef = useRef<{ lat: number; lng: number; timeMs: number } | null>(null);
 
@@ -68,6 +69,7 @@ export default function App() {
   useEffect(() => {
     void getRedirectResult(auth).catch((err) => {
       console.error('Redirect auth error:', err);
+      setAuthRedirectError(err instanceof Error ? err.message : String(err));
     });
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
@@ -284,7 +286,11 @@ export default function App() {
   if (!user) {
     return (
       <>
-        <OnboardingAuth onSignIn={handleSignIn} inviteCodeFromUrl={inviteCodeFromUrl} />
+        <OnboardingAuth
+          onSignIn={handleSignIn}
+          inviteCodeFromUrl={inviteCodeFromUrl}
+          externalError={authRedirectError}
+        />
         <OfflineBanner />
       </>
     );

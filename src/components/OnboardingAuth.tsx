@@ -5,14 +5,17 @@ import { PWAInstallButton } from './PWAInstallButton';
 interface OnboardingAuthProps {
   onSignIn: () => Promise<void>;
   inviteCodeFromUrl: string;
+  externalError?: string | null;
 }
 
 export const OnboardingAuth: React.FC<OnboardingAuthProps> = ({
   onSignIn,
   inviteCodeFromUrl,
+  externalError,
 }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const displayError = error || externalError || null;
 
   const handleLogin = async () => {
     setError(null);
@@ -110,9 +113,9 @@ export const OnboardingAuth: React.FC<OnboardingAuthProps> = ({
                 </div>
               )}
 
-              {error && (
-                <div className="mt-4 rounded-xl bg-red-50 border border-red-200 p-3 text-xs font-medium text-red-700">
-                  {error}
+              {displayError && (
+                <div className="mt-4 rounded-xl bg-red-50 border border-red-200 p-3 text-xs font-medium text-red-700 break-words">
+                  {displayError}
                 </div>
               )}
 
