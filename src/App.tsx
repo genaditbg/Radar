@@ -32,6 +32,10 @@ import {
   syncMemberLocation,
   updateMemberPreferences,
 } from './services/familyService';
+import {
+  stopBackgroundTracker,
+  syncBackgroundTracker,
+} from './services/backgroundTracker';
 import { Family, FamilyMember, MapLayerId, UserProfile } from './types';
 import { haversineMeters } from './utils/geo';
 import { FamilyMap } from './components/FamilyMap';
@@ -217,6 +221,24 @@ export default function App() {
     });
   }, [user, activeFamilyId, currentMember, coords, battery]);
 
+  useEffect(() => {
+    if (!authReady) return;
+    if (!user || !activeFamilyId || !currentMember) {
+      return;
+    }
+
+    if (currentMember.isSharing && user.refreshToken) {
+      void syncBackgroundTracker({
+        uid: user.uid,
+        familyId: activeFamilyId,
+        refreshToken: user.refreshToken,
+        enabled: true,
+      });
+    } else if (!currentMember.isSharing) {
+      void stopBackgroundTracker();
+    }
+  }, [authReady, user, activeFamilyId, currentMember?.isSharing]);
+
   const handleSignIn = useCallback(async () => {
     const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
     if (cap?.isNativePlatform?.()) {
@@ -228,6 +250,7 @@ export default function App() {
 
   const handleSignOut = useCallback(async () => {
     lastSyncedRef.current = null;
+    await stopBackgroundTracker();
     await signOut(auth);
   }, []);
 
@@ -245,6 +268,16 @@ export default function App() {
         uid: user.uid,
         isSharing: nextVal,
       });
+      if (nextVal && user.refreshToken) {
+        await syncBackgroundTracker({
+          uid: user.uid,
+          familyId: activeFamilyId,
+          refreshToken: user.refreshToken,
+          enabled: true,
+        });
+      } else {
+        await stopBackgroundTracker();
+      }
     },
     [user, activeFamilyId],
   );
@@ -264,6 +297,7 @@ export default function App() {
   const handleLeaveFamily = useCallback(async () => {
     if (!user || !activeFamilyId) return;
     lastSyncedRef.current = null;
+    await stopBackgroundTracker();
     await leaveFamilyCircle(user.uid, activeFamilyId);
   }, [user, activeFamilyId]);
 

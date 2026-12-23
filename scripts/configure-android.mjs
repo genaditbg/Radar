@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 
-// 1. Add Android permissions to AndroidManifest.xml
+// 1. Add Android permissions, service, and boot receiver to AndroidManifest.xml
 const manifestPath = 'android/app/src/main/AndroidManifest.xml';
 if (fs.existsSync(manifestPath)) {
   let manifest = fs.readFileSync(manifestPath, 'utf8');
@@ -10,6 +10,13 @@ if (fs.existsSync(manifestPath)) {
     '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />',
     '<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />',
     '<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />',
+    '<uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />',
+    '<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />',
+    '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />',
+    '<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />',
+    '<uses-permission android:name="android.permission.WAKE_LOCK" />',
+    '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
+    '<uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />',
     '<uses-feature android:name="android.hardware.location.gps" android:required="false" />',
   ];
   for (const p of perms) {
@@ -17,6 +24,37 @@ if (fs.existsSync(manifestPath)) {
       manifest = manifest.replace('<application', `    ${p}\n    <application`);
     }
   }
+
+  // Disable cloud backup of app-private SharedPreferences containing auth refresh token
+  if (manifest.includes('android:allowBackup="true"')) {
+    manifest = manifest.replace('android:allowBackup="true"', 'android:allowBackup="false"');
+  } else if (!manifest.includes('android:allowBackup=')) {
+    manifest = manifest.replace('<application', '<application\n        android:allowBackup="false"');
+  }
+
+  const serviceBlock = `
+        <service
+            android:name=".LocationForegroundService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+
+        <receiver
+            android:name=".BootReceiver"
+            android:enabled="true"
+            android:exported="true"
+            android:directBootAware="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+`;
+  if (!manifest.includes('android:name=".LocationForegroundService"')) {
+    manifest = manifest.replace('</application>', `${serviceBlock}    </application>`);
+  }
+
   fs.writeFileSync(manifestPath, manifest, 'utf8');
 }
 
@@ -44,51 +82,13 @@ if (fs.existsSync(resDir) && fs.existsSync(iconSrc192)) {
   }
 }
 
-// 3. Configure WebView cookies/storage and runtime GPS permission in MainActivity.java
-const mainActivityPath = 'android/app/src/main/java/bg/semeenradar/app/MainActivity.java';
-if (fs.existsSync(mainActivityPath)) {
-  const javaCode = `package bg.semeenradar.app;
-
-import android.Manifest;
-import android.content.pm.PackageManager;
-import android.os.Bundle;
-import android.webkit.CookieManager;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
-import androidx.core.app.ActivityCompat;
-import androidx.core.content.ContextCompat;
-import com.getcapacitor.BridgeActivity;
-
-public class MainActivity extends BridgeActivity {
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-
-        if (this.bridge != null && this.bridge.getWebView() != null) {
-            WebView webView = this.bridge.getWebView();
-            CookieManager cookieManager = CookieManager.getInstance();
-            cookieManager.setAcceptCookie(true);
-            cookieManager.setAcceptThirdPartyCookies(webView, true);
-
-            WebSettings settings = webView.getSettings();
-            settings.setJavaScriptEnabled(true);
-            settings.setDomStorageEnabled(true);
-            settings.setJavaScriptCanOpenWindowsAutomatically(true);
-        }
-
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
-                != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(
-                this,
-                new String[]{
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                },
-                1001
-            );
-        }
+// 3. Copy native Android Java sources for MainActivity, background service, boot receiver, and plugin bridge
+const srcJavaDir = 'scripts/android';
+const destJavaDir = 'android/app/src/main/java/bg/semeenradar/app';
+if (fs.existsSync(srcJavaDir) && fs.existsSync(destJavaDir)) {
+  for (const file of fs.readdirSync(srcJavaDir)) {
+    if (file.endsWith('.java')) {
+      fs.copyFileSync(path.join(srcJavaDir, file), path.join(destJavaDir, file));
     }
-}
-`;
-  fs.writeFileSync(mainActivityPath, javaCode, 'utf8');
+  }
 }

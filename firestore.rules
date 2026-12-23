@@ -152,7 +152,10 @@ service cloud.firestore {
       // /families/{familyId}/members/{memberId}
       // ---------------------------------------------------------
       match /members/{memberId} {
-        allow get: if isValidFamilyId(familyId) && isValidId(memberId) && isFamilyMember(familyId);
+        allow get: if isValidFamilyId(familyId)
+          && isValidId(memberId)
+          && isVerifiedUser()
+          && (memberId == request.auth.uid || isFamilyMember(familyId));
         allow list: if isFamilyMember(familyId) && resource.data.familyId == familyId;
 
         allow create: if isValidFamilyId(familyId)

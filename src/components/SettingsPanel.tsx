@@ -1,6 +1,25 @@
-import React, { useEffect, useState } from 'react';
-import { Check, Copy, LogOut, RefreshCw, Share2, ShieldCheck, UserMinus } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Copy,
+  LogOut,
+  RefreshCw,
+  Share2,
+  ShieldCheck,
+  UserMinus,
+} from 'lucide-react';
 import { Family, FamilyMember, GeoCoordsState, SCHEMA_LIMITS } from '../types';
+import {
+  BackgroundTrackerStatus,
+  getBackgroundTrackerStatus,
+  isNativeBackgroundTrackerAvailable,
+  openAppLocationSettings,
+  openBatteryOptimizationSettings,
+  requestBackgroundLocationPermission,
+  requestNotificationPermission,
+} from '../services/backgroundTracker';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsPanelProps {
@@ -33,6 +52,26 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [savedNotice, setSavedNotice] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
+  const [bgStatus, setBgStatus] = useState<BackgroundTrackerStatus | null>(null);
+  const isNative = isNativeBackgroundTrackerAvailable();
+
+  const refreshBgStatus = useCallback(async () => {
+    if (!isNative) return;
+    const next = await getBackgroundTrackerStatus();
+    if (next) setBgStatus(next);
+  }, [isNative]);
+
+  useEffect(() => {
+    if (!isNative) return;
+    void refreshBgStatus();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshBgStatus();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [isNative, refreshBgStatus, currentMember?.isSharing]);
 
   useEffect(() => {
     if (currentMember?.displayName) {
@@ -179,6 +218,122 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             <span>{isLocating ? 'Определяне на GPS...' : 'Обнови GPS позицията сега'}</span>
           </button>
         </div>
+      </section>
+
+      <section className="space-y-3 border-t border-slate-200 pt-5">
+        <div>
+          <h3 className="text-sm font-bold text-slate-900">Работа на заден фон и автостарт</h3>
+          <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+            {isNative
+              ? 'Поддържа позицията активна дори когато приложението е затворено и се стартира автоматично след рестарт на телефона.'
+              : 'Постоянното проследяване на заден фон и автоматичният старт работят в инсталираното Android APK приложение.'}
+          </p>
+        </div>
+
+        {isNative && bgStatus && (
+          <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100 text-xs">
+            <div className="p-3.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {bgStatus.running ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                )}
+                <span className="font-semibold text-slate-800">
+                  {bgStatus.running ? 'Фоновата услуга е активна' : 'Фоновата услуга е спряна'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void refreshBgStatus()}
+                className="min-h-[36px] px-2.5 rounded-lg text-teal-700 font-semibold hover:bg-teal-50 shrink-0"
+              >
+                Провери
+              </button>
+            </div>
+
+            <div className="p-3.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {bgStatus.hasBackgroundLocation ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                )}
+                <span className="text-slate-700">
+                  Локация „Винаги“ ({bgStatus.hasBackgroundLocation ? 'разрешено' : 'изисква се'})
+                </span>
+              </div>
+              {!bgStatus.hasBackgroundLocation && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await requestBackgroundLocationPermission();
+                    setTimeout(() => void refreshBgStatus(), 600);
+                  }}
+                  className="min-h-[36px] px-3 rounded-lg bg-teal-700 text-white font-semibold hover:bg-teal-800 whitespace-nowrap shrink-0"
+                >
+                  Разреши
+                </button>
+              )}
+            </div>
+
+            <div className="p-3.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {bgStatus.ignoringBatteryOptimizations ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                )}
+                <span className="text-slate-700">
+                  Без пестене на батерия ({bgStatus.ignoringBatteryOptimizations ? 'готово' : 'препоръчително'})
+                </span>
+              </div>
+              {!bgStatus.ignoringBatteryOptimizations && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await openBatteryOptimizationSettings();
+                  }}
+                  className="min-h-[36px] px-3 rounded-lg bg-teal-700 text-white font-semibold hover:bg-teal-800 whitespace-nowrap shrink-0"
+                >
+                  Изключи
+                </button>
+              )}
+            </div>
+
+            {!bgStatus.hasNotificationPermission && (
+              <div className="p-3.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span className="text-slate-700">Известия за активна услуга</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await requestNotificationPermission();
+                    setTimeout(() => void refreshBgStatus(), 600);
+                  }}
+                  className="min-h-[36px] px-3 rounded-lg bg-teal-700 text-white font-semibold hover:bg-teal-800 whitespace-nowrap shrink-0"
+                >
+                  Разреши
+                </button>
+              </div>
+            )}
+
+            <div className="p-3.5 bg-slate-50/70 space-y-2">
+              <p className="text-[11px] text-slate-600 leading-relaxed">
+                За телефони Xiaomi, Samsung, Huawei и Oppo отворете системните настройки и изберете локация „Разреши винаги“ и „Автостарт“, за да не заспива приложението.
+              </p>
+              <button
+                type="button"
+                onClick={() => void openAppLocationSettings()}
+                className="w-full min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+              >
+                Отвори настройки на приложението
+              </button>
+            </div>
+          </div>
+        )}
       </section>
 
       <section className="border-t border-slate-200 pt-5">
